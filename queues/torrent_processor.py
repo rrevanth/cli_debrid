@@ -959,17 +959,19 @@ class TorrentProcessor:
                 elif len(providers) == 1:
                     winning_provider, is_cached, cache_source = _check_one(providers[0])
                 else:
-                    with ThreadPoolExecutor(max_workers=len(providers)) as _ex:
-                        _futures = {_ex.submit(_check_one, p): p for p in providers}
-                        for _fut in _as_completed(_futures):
-                            _prov, _cached, _src = _fut.result()
-                            logging.info(f"[{_prov.PROVIDER_NAME}] cache={_cached} src={_src}")
-                            if _cached and not is_cached:
-                                is_cached = True
-                                cache_source = _src
-                                winning_provider = _prov
-                                # Update processor's active provider so add_to_account uses same one
-                                self.debrid_provider = _prov
+                    # Check providers in PRIORITY ORDER and stop at the first cached hit,
+                    # so we never probe/add to lower-priority providers when a higher one
+                    # already has it (premiumize -> torbox -> realdebrid -> torrin).
+                    for _p in providers:
+                        _prov, _cached, _src = _check_one(_p)
+                        logging.info(f"[{_prov.PROVIDER_NAME}] cache={_cached} src={_src}")
+                        if _cached:
+                            is_cached = True
+                            cache_source = _src
+                            winning_provider = _prov
+                            # Update processor's active provider so add_to_account uses same one
+                            self.debrid_provider = _prov
+                            break
 
                 if is_cached:
                     logging.info(f"[{item_identifier}] Cached on {winning_provider.PROVIDER_NAME}")
