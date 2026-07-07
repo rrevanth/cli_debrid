@@ -209,6 +209,7 @@
                     <option value="Premiumize" {% if settings.get('Debrid Provider', {}).get('provider', '') == 'Premiumize' %}selected{% endif %}>Premiumize</option>
                     <option value="Torbox" {% if settings.get('Debrid Provider', {}).get('provider', '') == 'Torbox' %}selected{% endif %}>Torbox</option>
                     <option value="DebridLink" {% if settings.get('Debrid Provider', {}).get('provider', '') == 'DebridLink' %}selected{% endif %}>Debrid-Link</option>
+                    <option value="Torrin" {% if settings.get('Debrid Provider', {}).get('provider', '') == 'Torrin' %}selected{% endif %}>Torrin</option>
                 </select>
                 <label for="debrid_api_key" class="onboarding-label">Debrid API Key:</label>
                 <div class="settings-description">API key from your debrid provider.</div>
