@@ -77,16 +77,18 @@ class MediaMatcher:
 
         for parsed_file_info in parsed_files:
             parsed_info = parsed_file_info.get('parsed_info', {})
-            if parsed_info.get('is_anime_special_content', False):
-                continue
+            # NOTE: previously special-content files were skipped here entirely, which meant
+            # season-0 packs could never be indexed/matched. We now index them too and rely on
+            # _check_match (which is season-0 aware) to gate them for the right targets.
+            _is_spec_idx = parsed_info.get('is_anime_special_content', False)
 
             filename = parsed_info.get('original_filename', '')
             filename_lower = filename.lower()
-            if 'session' in filename_lower:
+            if not _is_spec_idx and 'session' in filename_lower:
                 f1_candidates['session'].append(parsed_file_info)
-            if 'qualifying' in filename_lower:
+            if not _is_spec_idx and 'qualifying' in filename_lower:
                 f1_candidates['qualifying'].append(parsed_file_info)
-            if 'race' in filename_lower:
+            if not _is_spec_idx and 'race' in filename_lower:
                 f1_candidates['race'].append(parsed_file_info)
 
             seasons = parsed_info.get('seasons') or []
@@ -225,9 +227,15 @@ class MediaMatcher:
         Returns:
             True if the file matches the item, False otherwise.
         """
-        # Always reject anime special content files (bloopers, openings, endings, etc.)
+        # Reject anime special content files (bloopers, openings, endings, etc.)
+        # EXCEPT when the target item is itself a special (season 0) -- otherwise we can
+        # never match specials (OVAs, Last Game, NG-shuu) that live inside an S00 pack.
         is_special_content = parsed_file_info.get('parsed_info', {}).get('is_anime_special_content', False)
-        if is_special_content:
+        _tgt_season_sc = item.get('season')
+        if _tgt_season_sc is None:
+            _tgt_season_sc = item.get('season_number')
+        _target_is_special_sc = (str(_tgt_season_sc) == '0')
+        if is_special_content and not _target_is_special_sc:
             logging.debug(f"Rejecting anime special content file: '{parsed_file_info.get('path', 'unknown')}'")
             return False
 
@@ -866,9 +874,13 @@ class MediaMatcher:
                 pass
 
             for parsed_file_info in candidate_files:
-                # Always skip files that are tagged as anime special content
+                # Skip files tagged as anime special content, EXCEPT when the target item
+                # is itself a special (season 0) so S00 packs can be matched.
                 is_special = parsed_file_info.get('parsed_info', {}).get('is_anime_special_content', False)
-                if is_special:
+                _ls_season = item.get('season')
+                if _ls_season is None:
+                    _ls_season = item.get('season_number')
+                if is_special and str(_ls_season) != '0':
                     logging.debug(f"Skipping anime special file '{parsed_file_info['path']}' for episode matching.")
                     continue
 
