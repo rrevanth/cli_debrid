@@ -1115,7 +1115,73 @@ def filter_results(
                     #logging.debug(f"Multi-episode mode: season={season}, season_pack={season_episode_info.get('season_pack')}, seasons={season_episode_info.get('seasons')}")
 
                     episodes = season_episode_info.get('episodes', [])
-                    if len(episodes) == 1:
+
+                    # --- File-based pack validation (read-only Torbox checkcached; NO torrent adds) ---
+                    # When enabled and the release NAME can't confirm a real pack (few/no parsed
+                    # episodes, generic "S01" folder), inspect the torrent's ACTUAL cached files to
+                    # validate episode coverage, resolution (1080p/4K...) and size — instead of
+                    # rejecting on the name alone. Only cached torrents are inspected (the ones we'd
+                    # actually grab), so this adds no torrents and no download slots.
+                    # Only inspect actual folder/pack results (from_folder) — never single-file
+                    # streams — so checkcached is called sparingly (protects against excess Torbox traffic).
+                    if get_setting('Scraping', 'validate_packs_via_files', False) and not result.get('file_validated_pack') and is_episode and result.get('from_folder'):
+                        _fv_ambiguous = len(episodes) < 2 and \
+                            season_episode_info.get('season_pack', 'Unknown') in ('N/A', 'Unknown')
+                        if _fv_ambiguous:
+                            try:
+                                from scraper.functions.pack_file_check import inspect as _pf_inspect
+                                _fv = _pf_inspect(result.get('info_hash') or '',
+                                                  target_season=season,
+                                                  min_size_gb=min_size_gb)
+                            except Exception as _fv_err:
+                                logging.debug(f"[FileCheck] inspect error for '{original_title}': {_fv_err}")
+                                _fv = None
+                            if _fv is not None:  # torrent is cached -> trust its real file list over the name
+                                _fv_res = _fv.get('resolution_counts', {})
+                                _res_order = ['2160p', '1080p', '720p', '480p']
+                                try:
+                                    _mi = _res_order.index(max_resolution)
+                                except ValueError:
+                                    _mi = 0
+                                if resolution_wanted == '==':
+                                    _acceptable = {max_resolution}
+                                elif resolution_wanted == '>=':
+                                    _acceptable = set(_res_order[:_mi + 1])
+                                else:  # '<=' (default)
+                                    _acceptable = set(_res_order[_mi:])
+                                # If no file carried a resolution tag we can't judge version from files -> don't block on it.
+                                _fv_res_ok = (not _fv.get('any_resolution_tagged')) or \
+                                    any(_fv_res.get(r, 0) > 0 for r in _acceptable)
+                                _is_real_pack = _fv.get('is_pack') and _fv.get('video_count', 0) >= 2
+                                _has_season_eps = _fv.get('season_episode_count', 0) >= 2
+                                # Accept when it's genuinely a multi-file pack at the wanted resolution AND either
+                                # we detected >=2 episodes for this season (SxxExx naming) OR it's anime (which
+                                # commonly uses absolute episode numbering that we can't map to a season here —
+                                # media_matcher symlinks the correct episodes post-grab). Resolution/size still gate it.
+                                if _is_real_pack and _fv_res_ok and (_has_season_eps or is_anime):
+                                    _fv_eps = _fv.get('season_episode_numbers') or episodes
+                                    season_episode_info['season_pack'] = f'S{season}' if season else 'S1'
+                                    season_episode_info['seasons'] = [season] if season else [1]
+                                    season_episode_info['episodes'] = _fv_eps
+                                    result['parsed_info']['season_episode_info'] = season_episode_info
+                                    result['file_validated_pack'] = True
+                                    episodes = _fv_eps
+                                    logging.info(
+                                        f"[FileCheck] '{original_title}' VALIDATED as season pack via cached files: "
+                                        f"{_fv.get('video_count')} videos, S{season} eps={_fv.get('season_episode_count')}, "
+                                        f"anime={is_anime}, resolutions={_fv_res}, wanted={max_resolution}({resolution_wanted})")
+                                elif _is_real_pack and not _fv_res_ok:
+                                    # Real pack but WRONG version/resolution -> reject (this is the resolution validation).
+                                    result['filter_reason'] = (
+                                        f"File check: pack resolution {sorted(_fv_res) or 'unknown'} does not match "
+                                        f"wanted {max_resolution} ({resolution_wanted}) (videos={_fv.get('video_count')})")
+                                    logging.info(f"Rejected by file check (resolution): '{original_title}' -> {result['filter_reason']}")
+                                    continue
+                                # else: cached but couldn't confirm as a pack (single file, or non-anime with no
+                                # detectable season episodes) -> DON'T hard-reject; fall through to the existing
+                                # name-based logic below so behaviour is unchanged for those cases.
+
+                    if len(episodes) == 1 and not result.get('file_validated_pack'):
                         result['filter_reason'] = "Single episode result when searching for multi"
                         logging.info(f"Rejected: Single episode in multi mode for '{original_title}' (Size: {result['size']:.2f}GB)")
                         continue
@@ -1123,7 +1189,7 @@ def filter_results(
                     # Reject partial multi-episode files (e.g. S01E01E02) in season pack searches
                     # A result with explicit episode numbers but fewer than the season episode count
                     # is a partial pack, not a full season pack
-                    if len(episodes) > 1:
+                    if len(episodes) > 1 and not result.get('file_validated_pack'):
                         _season_ep_count = season_episode_counts.get(season, 0) if season_episode_counts else 0
                         if _season_ep_count > 0 and len(episodes) < _season_ep_count:
                             result['filter_reason'] = f"Partial multi-episode file ({len(episodes)} eps) when searching for full season pack ({_season_ep_count} eps)"
@@ -1136,7 +1202,7 @@ def filter_results(
                         continue
 
                     season_pack = season_episode_info.get('season_pack', 'Unknown')
-                    if season_pack == 'N/A':
+                    if season_pack == 'N/A' and not result.get('file_validated_pack'):
                         result['filter_reason'] = "Single episode result when searching for multi"
                         logging.info(f"Rejected: Single episode in multi mode for '{original_title}' (Size: {result['size']:.2f}GB)")
                         continue
@@ -1187,9 +1253,17 @@ def filter_results(
                                 logging.info(f"Rejected: Not enough episodes for multi mode for '{original_title}' (is_anime={is_anime}, heuristic_failed={not is_likely_anime_pack}) (Size: {result['size']:.2f}GB)")
                                 continue
                     else:
-                        if season not in season_episode_info.get('seasons', []):
+                        result_seasons = season_episode_info.get('seasons', [])
+                        if season not in result_seasons:
                             result['filter_reason'] = f"Season pack not containing the requested season: {season}"
                             logging.info(f"Rejected: Season pack missing season {season} for '{original_title}' (Size: {result['size']:.2f}GB)")
+                            continue
+                        # Reject multi-season packs when searching for a single season in multi mode.
+                        # A pack containing seasons [1,2,3,4,5] is not a valid match for a season 1
+                        # request — downloading 4 extra seasons is wrong regardless of cache status.
+                        if len(result_seasons) > 1:
+                            result['filter_reason'] = f"Multi-season pack {result_seasons} when searching for single season {season}"
+                            logging.info(f"Rejected: Multi-season pack {result_seasons} for single season {season} request: '{original_title}' (Size: {result['size']:.2f}GB)")
                             continue
                     # NZB-specific: reject incomplete season packs using the indexer's file count
                     # WHEN that count is actually reported. If the indexer reports fewer files than

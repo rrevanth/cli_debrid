@@ -633,6 +633,10 @@ def parse_api_results(results: List[Dict[str, Any]], instance: str) -> List[Dict
                 'source': source,
                 'magnet': magnet,
                 'info_hash': info_hash,
+                # True when this stream is a whole multi-file folder (pack) rather than a single
+                # file — AIOStreams sets folderName for the torrent folder and filename only when a
+                # specific file is selected. Used to gate read-only pack file-validation downstream.
+                'from_folder': bool(result.get('folderName')) and not result.get('filename'),
                 'parsed_info': parsed_info
             }
 

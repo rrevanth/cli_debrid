@@ -7,6 +7,9 @@ COPY templates/debrid_manager.html /app/templates/debrid_manager.html
 COPY templates/onboarding_step_2.html /app/templates/onboarding_step_2.html
 COPY queues/torrent_processor.py /app/queues/torrent_processor.py
 COPY scraper/functions/rank_results.py /app/scraper/functions/rank_results.py
+COPY scraper/functions/filter_results.py /app/scraper/functions/filter_results.py
+COPY scraper/functions/pack_file_check.py /app/scraper/functions/pack_file_check.py
+COPY scraper/aiostreams.py /app/scraper/aiostreams.py
 COPY queues/media_matcher.py /app/queues/media_matcher.py
 COPY utilities/config/downsub_config.py /app/utilities/config/downsub_config.py
 COPY utilities/downsub.py /app/utilities/downsub.py
